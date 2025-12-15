@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cyberpunk Tree (Vibrant Colors & Star)</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background-color: #020202; font-family: 'Courier New', Courier, monospace; }
+        #root { width: 100vw; height: 100vh; }
+        
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+
+        .dashboard {
+            position: absolute; top: 20px; left: 20px; pointer-events: auto;
+            background: rgba(0, 0, 0, 0.8); padding: 20px; border-radius: 12px;
+            border: 1px solid #333; border-left: 4px solid #00ff88; backdrop-filter: blur(12px);
+            color: #fff; box-shadow: 0 0 20px rgba(0, 255, 136, 0.1);
+            max-width: 300px;
+        }
+        h1 { 
+            margin: 0 0 10px 0; font-size: 1.6rem; font-weight: 800; letter-spacing: 1px;
+            background: linear-gradient(135deg, #00ff88, #00ffff);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+        }
+        .status-row { display: flex; align-items: center; margin-bottom: 10px; font-size: 0.85rem; color: #ccc; }
+        .key-badge { 
+            background: #111; color: #00ff88; padding: 4px 8px; border-radius: 4px; 
+            margin-right: 10px; font-weight: bold; font-size: 0.75rem; border: 1px solid #00ff88;
+            min-width: 60px; text-align: center;
+        }
+
+        .upload-btn {
+            display: flex; align-items: center; justify-content: center; margin-top: 20px; padding: 10px;
+            background: rgba(0, 255, 136, 0.1); border: 1px solid #00ff88;
+            color: #00ff88; border-radius: 6px; cursor: pointer;
+            transition: all 0.3s; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px; font-weight: bold;
+        }
+        .upload-btn:hover { background: rgba(0, 255, 136, 0.2); box-shadow: 0 0 15px rgba(0, 255, 136, 0.2); }
+
+        .cam-feed {
+            position: absolute; bottom: 20px; right: 20px; width: 220px; height: 165px;
+            border: 2px solid #333; border-radius: 12px; overflow: hidden; background: #000;
+            transform: scaleX(-1); opacity: 0.9; pointer-events: auto;
+            box-shadow: 0 0 30px rgba(0,0,0,0.8);
+        }
+        .cam-feed video { width: 100%; height: 100%; object-fit: cover; }
+        
+        #cursor {
+            position: absolute; width: 40px; height: 40px;
+            border: 2px solid #00ff88; border-radius: 50%;
+            transform: translate(-50%, -50%); pointer-events: none;
+            transition: width 0.1s, height 0.1s, background 0.1s;
+            box-shadow: 0 0 15px #00ff88; display: flex; justify-content: center; align-items: center; z-index: 20;
+        }
+        #cursor.pinching { background: rgba(255, 0, 85, 0.6); border-color: #ff0055; width: 15px; height: 15px; }
+
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000;
+            z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #00ff88; transition: opacity 0.8s; font-family: sans-serif;
+        }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "react": "https://esm.sh/react@18.2.0",
+                "react/jsx-runtime": "https://esm.sh/react@18.2.0/jsx-runtime",
+                "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+                "three": "https://esm.sh/three@0.160.0",
+                "three/": "https://esm.sh/three@0.160.0/",
+                "@react-three/fiber": "https://esm.sh/@react-three/fiber@8.16.8?external=react,react-dom,three",
+                "@react-three/drei": "https://esm.sh/@react-three/drei@9.108.4?external=react,react-dom,three,@react-three/fiber",
+                "uuid": "https://esm.sh/uuid@9.0.1"
+            }
+        }
+    </script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="loader">
+        <div style="font-size: 3rem;">🎵</div>
+        <div style="margin-top:15px; letter-spacing:2px;">LOADING MP3...</div>
+    </div>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useRef, useMemo, useLayoutEffect, Suspense } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import * as THREE from 'three';
+        import { Canvas, useFrame, useThree, extend } from '@react-three/fiber';
+        import { OrbitControls, useTexture, Environment } from '@react-three/drei';
+        import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+        import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+
+        extend({ EffectComposer, RenderPass, UnrealBloomPass, ShaderPass });
+
+        // --- Configuration ---
+        const CONFIG = {
+            count: 5000, 
+            colors: {
+                greens: ["#006400", "#2E8B57", "#008080", "#20B2AA", "#004d26"], 
+                ornaments: ["#FF0000", "#FF4500", "#FFD700", "#FFFF00", "#00FF00", "#32CD32", "#00FFFF", "#00BFFF", "#FF00FF", "#9400D3", "#FF1493"],
+                emissive: [
+                    new THREE.Color("#FF0033"), 
+                    new THREE.Color("#BB00FF"), 
+                    new THREE.Color("#0044FF"), 
+                    new THREE.Color("#FF00CC"), 
+                    new THREE.Color("#00FF66")
+                ]
+            },
+            treeHeight: 45,
+            treeRadius: 18
+        };
+
+        const gestureStore = {
+            handPos: new THREE.Vector2(0, 0),
+            pinch: false,
+            mode: 0,
+            cameraOffset: new THREE.Vector2(0, 0),
+            targetLerp: 0
+        };
+
+        // --- 1. Post Processing ---
+        const Effects = () => {
+            const { gl, scene, camera, size } = useThree();
+            const composer = useRef();
+            useEffect(() => void composer.current?.setSize(size.width, size.height), [size]);
+            useFrame(() => composer.current?.render(), 1);
+
+            return (
+                <effectComposer ref={composer} args={[gl]}>
+                    <renderPass attach="passes-0" args={[scene, camera]} />
+                    <unrealBloomPass attach="passes-1" args={[new THREE.Vector2(size.width, size.height), 1.5, 0.4, 0.85]} threshold={0.15} strength={1.2} radius={0.5} />
+                </effectComposer>
+            );
+        };
+
+        // --- 2. Snow ---
+        const Snow = () => {
+            const count = 1500;
+            const ref = useRef();
+            const [positions] = useState(() => {
+                const pos = new Float32Array(count * 3);
+                for (let i = 0; i < count; i++) {
+                    pos[i * 3] = (Math.random() - 0.5) * 150;      
+                    pos[i * 3 + 1] = Math.random() * 100 - 20;    
+                    pos[i * 3 + 2] = (Math.random() - 0.5) * 150; 
+                }
+                return pos;
+            });
+            useFrame((state, delta) => {
+                if (!ref.current) return;
+                const p = ref.current.geometry.attributes.position.array;
+                for (let i = 1; i < count * 3; i += 3) {
+                    p[i] -= delta * 4; 
+                    if (p[i] < -30) p[i] = 70; 
+                }
+                ref.current.geometry.attributes.position.needsUpdate = true;
+                ref.current.rotation.y += delta * 0.02;
+            });
+            return (
+                <points ref={ref}>
+                    <bufferGeometry><bufferAttribute attach="attributes-position" count={count} array={positions} itemSize={3} /></bufferGeometry>
+                    <pointsMaterial size={0.5} color="#ccffff" transparent opacity={0.6} />
+                </points>
+            );
+        };
+
+        // --- 3. Particle System ---
+        const Particles = () => {
+            const groupRef = useRef();
+            
+            const { particles } = useMemo(() => {
+                const temp = [];
+                for (let i = 0; i < CONFIG.count; i++) {
+                    const t = i / CONFIG.count;
+                    const angle = i * 137.5 * (Math.PI / 180);
+                    const rBase = (1 - t) * CONFIG.treeRadius;
+                    const r = Math.max(0, rBase + (Math.random() - 0.5) * 3.0); 
+                    const y = (t * CONFIG.treeHeight) - (CONFIG.treeHeight / 2);
+                    
+                    const treePos = new THREE.Vector3(r * Math.cos(angle), y, r * Math.sin(angle));
+                    
+                    const er = 35 + Math.random() * 35;
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    const explodePos = new THREE.Vector3(er * Math.sin(phi) * Math.cos(theta), er * Math.sin(phi) * Math.sin(theta), er * Math.cos(phi));
+
+                    let type = 0;
+                    const rand = Math.random();
+                    if (rand > 0.45) type = 1; 
+                    if (rand > 0.85) type = 2; 
+
+                    let colorHex;
+                    if (type === 0) colorHex = CONFIG.colors.greens[Math.floor(Math.random() * CONFIG.colors.greens.length)];
+                    else if (type === 1) colorHex = CONFIG.colors.ornaments[Math.floor(Math.random() * CONFIG.colors.ornaments.length)];
+                    else colorHex = "#000000"; 
+
+                    temp.push({ treePos, explodePos, type, id: i, phase: Math.random() * Math.PI, color: new THREE.Color(colorHex) });
+                }
+                return { particles: temp };
+            }, []);
+
+            const leaves = particles.filter(p => p.type === 0);
+            const ornaments = particles.filter(p => p.type === 1);
+            const lights = particles.filter(p => p.type === 2);
+
+            return (
+                <group ref={groupRef}>
+                    <InstancedGroup data={leaves} geo="cone" roughness={0.8} metalness={0.1} />
+                    <InstancedGroup data={ornaments} geo="sphere" roughness={0.2} metalness={0.1} />
+                    <InstancedGroup data={lights} geo="box" emissive={true} />
+                </group>
+            );
+        };
+
+        const InstancedGroup = ({ data, geo, roughness, metalness, emissive }) => {
+            const meshRef = useRef();
+            const dummy = useMemo(() => new THREE.Object3D(), []);
+            const dummyColor = useMemo(() => new THREE.Color(), []);
+            
+            const geometry = useMemo(() => {
+                if (geo === 'cone') return new THREE.ConeGeometry(0.3, 0.9, 4);
+                if (geo === 'sphere') return new THREE.SphereGeometry(0.65, 16, 16);
+                return new THREE.BoxGeometry(0.5, 0.5, 0.5);
+            }, [geo]);
+
+            const material = useMemo(() => {
+                if (emissive) {
+                    return new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false });
+                }
+                return new THREE.MeshStandardMaterial({ color: "#fff", roughness, metalness, envMapIntensity: 1.0 });
+            }, [roughness, metalness, emissive]);
+
+            useLayoutEffect(() => {
+                if (meshRef.current && !emissive) {
+                    data.forEach((p, i) => meshRef.current.setColorAt(i, p.color));
+                    meshRef.current.instanceColor.needsUpdate = true;
+                }
+            }, [data, emissive]);
+
+            useFrame((state) => {
+                if (!meshRef.current) return;
+                
+                gestureStore.targetLerp = THREE.MathUtils.lerp(gestureStore.targetLerp, gestureStore.mode, 0.05);
+                const t = gestureStore.targetLerp;
+                const time = state.clock.getElapsedTime();
+
+                if (t < 0.1) meshRef.current.rotation.y += 0.003;
+                else meshRef.current.rotation.y = THREE.MathUtils.lerp(meshRef.current.rotation.y, 0, 0.05);
+
+                data.forEach((p, i) => {
+                    dummy.position.lerpVectors(p.treePos, p.explodePos, t);
+                    
+                    const rotSpeed = 1 + t * 2;
+                    dummy.rotation.set(p.phase + time * rotSpeed * 0.1, p.phase + time * rotSpeed * 0.1, 0);
+
+                    let s = 1.0;
+                    if (emissive) {
+                        s = 0.8 + Math.sin(time * 5 + p.id) * 0.3;
+                        const colorIdx = Math.floor((time * 2 + p.id) % CONFIG.colors.emissive.length);
+                        const baseColor = CONFIG.colors.emissive[colorIdx];
+                        dummyColor.copy(baseColor).multiplyScalar(2.0); 
+                        meshRef.current.setColorAt(i, dummyColor);
+                    } 
+                    if (geo === 'cone') s *= (1.0 - t * 0.3);
+
+                    dummy.scale.setScalar(s);
+                    dummy.updateMatrix();
+                    meshRef.current.setMatrixAt(i, dummy.matrix);
+                });
+                
+                meshRef.current.instanceMatrix.needsUpdate = true;
+                if (emissive) meshRef.current.instanceColor.needsUpdate = true;
+            });
+
+            return <instancedMesh ref={meshRef} args={[geometry, material, data.length]} />;
+        };
+
+        // --- Top Star ---
+        const TopStar = () => {
+            const meshRef = useRef();
+            
+            const geometry = useMemo(() => {
+                const shape = new THREE.Shape();
+                const points = 5;
+                const outerRadius = 2.0; 
+                const innerRadius = 0.9;
+                for (let i = 0; i < points * 2; i++) {
+                    const r = (i % 2 === 0) ? outerRadius : innerRadius;
+                    const angle = (i / (points * 2)) * Math.PI * 2;
+                    const x = Math.cos(angle) * r;
+                    const y = Math.sin(angle) * r;
+                    if (i === 0) shape.moveTo(x, y);
+                    else shape.lineTo(x, y);
+                }
+                shape.closePath();
+                const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.5, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 0.1, bevelThickness: 0.1 });
+                geo.center(); 
+                return geo;
+            }, []);
+
+            useFrame((state) => {
+                if (!meshRef.current) return;
+                const time = state.clock.getElapsedTime();
+                const t = gestureStore.targetLerp;
+                meshRef.current.rotation.y = time * 0.8;
+                meshRef.current.rotation.z = Math.sin(time * 3) * 0.15;
+                const baseHeight = (CONFIG.treeHeight / 2) + 1.5;
+                const targetHeight = baseHeight + (t * 20); 
+                meshRef.current.position.y = THREE.MathUtils.lerp(meshRef.current.position.y, targetHeight, 0.1);
+                const scale = 1 + Math.sin(time * 6) * 0.1;
+                meshRef.current.scale.setScalar(scale);
+            });
+
+            return (
+                <mesh ref={meshRef}>
+                    <primitive object={geometry} />
+                    <meshStandardMaterial color="#FFD700" emissive="#FFCC00" emissiveIntensity={1.2} toneMapped={false} roughness={0.2} metalness={0.8} />
+                    <pointLight distance={15} intensity={1.5} color="#FFD700" decay={2} />
+                </mesh>
+            );
+        };
+
+        // --- Photo Cloud ---
+        const PhotoCloud = ({ photos }) => {
+            const groupRef = useRef();
+            const [focusedPhoto, setFocusedPhoto] = useState(null);
+            useFrame((state) => {
+                const { scene, camera, raycaster } = state; 
+                if (gestureStore.pinch && photos.length > 0 && groupRef.current) {
+                    raycaster.setFromCamera(gestureStore.handPos, camera);
+                    const intersects = raycaster.intersectObjects(groupRef.current.children, true);
+                    if (intersects.length > 0) {
+                        const hit = intersects[0].object.parent; 
+                        if (hit && hit.uuid !== focusedPhoto) setFocusedPhoto(hit.uuid);
+                    }
+                } else if (!gestureStore.pinch && focusedPhoto) setFocusedPhoto(null);
+            });
+            return (
+                <group ref={groupRef}>
+                    {photos.map((url, i) => <PhotoItem key={i} url={url} id={i} total={photos.length} focused={focusedPhoto} />)}
+                </group>
+            );
+        };
+
+        const PhotoItem = ({ url, id, total, focused }) => {
+            const texture = useTexture(url);
+            const ref = useRef();
+            const { treePos, explodePos } = useMemo(() => {
+                const t = Math.random();
+                const y = (t * CONFIG.treeHeight) - (CONFIG.treeHeight/2);
+                const angle = Math.random() * Math.PI * 2;
+                const r = (1-t)*CONFIG.treeRadius + 4; 
+                return { treePos: new THREE.Vector3(r*Math.cos(angle), y, r*Math.sin(angle)), explodePos: new THREE.Vector3((Math.random()-0.5)*70, (Math.random()-0.5)*70, (Math.random()-0.5)*70) };
+            }, []);
+
+            useFrame((state) => {
+                if (!ref.current) return;
+                const mesh = ref.current;
+                const isFocused = (mesh.uuid === focused);
+                const t = gestureStore.targetLerp;
+
+                if (isFocused) {
+                    const target = new THREE.Vector3(0, 0, -15).applyMatrix4(state.camera.matrixWorld);
+                    mesh.position.lerp(target, 0.1);
+                    mesh.lookAt(state.camera.position);
+                    mesh.scale.lerp(new THREE.Vector3(6, 6, 6), 0.1);
+                } else {
+                    const target = new THREE.Vector3().lerpVectors(treePos, explodePos, t);
+                    mesh.position.lerp(target, 0.05);
+                    if (t > 0.5) mesh.lookAt(state.camera.position);
+                    else { mesh.lookAt(new THREE.Vector3(0, mesh.position.y, 0)); mesh.rotateY(Math.PI); }
+                    mesh.scale.lerp(new THREE.Vector3(2.5, 2.5, 2.5), 0.1);
+                }
+            });
+
+            const ratio = texture.image.width / texture.image.height;
+            return (
+                <group ref={ref} userData={{ isPhoto: true }}>
+                    <mesh><planeGeometry args={[3 * ratio, 3]} /><meshBasicMaterial map={texture} side={THREE.DoubleSide} transparent opacity={0.9} /></mesh>
+                    <lineSegments><edgesGeometry args={[new THREE.PlaneGeometry(3 * ratio, 3)]} /><lineBasicMaterial color="#00ff88" /></lineSegments>
+                </group>
+            );
+        };
+
+        const CameraController = () => {
+            const { camera } = useThree();
+            const basePos = new THREE.Vector3(0, 8, 60);
+            useFrame(() => {
+                if (gestureStore.mode === 1) {
+                    camera.position.x += (gestureStore.cameraOffset.x * 30 - camera.position.x) * 0.05;
+                    camera.position.y += (gestureStore.cameraOffset.y * 20 - camera.position.y) * 0.05;
+                    camera.lookAt(0, 0, 0);
+                } else {
+                    camera.position.lerp(basePos, 0.05);
+                    camera.lookAt(0, 0, 0);
+                }
+            });
+            return null;
+        };
+
+        const App = () => {
+            const [photos, setPhotos] = useState([]);
+            const [musicStatus, setMusicStatus] = useState('off'); 
+            const videoRef = useRef();
+            const cursorRef = useRef();
+            const audioRef = useRef();
+
+            const handleUpload = (e) => {
+                const files = Array.from(e.target.files);
+                if (files.length > 0) setPhotos(prev => [...prev, ...files.map(f => URL.createObjectURL(f))]);
+            };
+
+            const toggleMusic = () => {
+                if (!audioRef.current) return;
+                
+                if (musicStatus === 'playing') {
+                    audioRef.current.pause();
+                    setMusicStatus('off');
+                } else {
+                    setMusicStatus('loading');
+                    audioRef.current.play()
+                        .then(() => setMusicStatus('playing'))
+                        .catch(e => {
+                            console.error("Audio error:", e);
+                            setMusicStatus('error');
+                            setTimeout(() => setMusicStatus('off'), 2000);
+                        });
+                }
+            };
+
+            useEffect(() => {
+                const video = videoRef.current;
+                const cursor = cursorRef.current;
+                const onResults = (results) => {
+                    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                        const lm = results.multiHandLandmarks[0];
+                        const cx = (1 - lm[8].x) * window.innerWidth;
+                        const cy = lm[8].y * window.innerHeight;
+                        if(cursor) { cursor.style.left = `${cx}px`; cursor.style.top = `${cy}px`; }
+                        
+                        gestureStore.handPos.set((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
+                        
+                        const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < 0.05;
+                        gestureStore.pinch = pinch;
+                        if(cursor) cursor.classList.toggle('pinching', pinch);
+
+                        if (!pinch) {
+                            const avgDist = [8,12,16,20].reduce((sum, i) => sum + Math.hypot(lm[i].x-lm[0].x, lm[i].y-lm[0].y), 0) / 4;
+                            if (avgDist < 0.2) gestureStore.mode = 0;
+                            else if (avgDist > 0.35) gestureStore.mode = 1;
+                        }
+                        if (gestureStore.mode === 1) gestureStore.cameraOffset.set((1 - lm[9].x) - 0.5, 0.5 - lm[9].y);
+                    }
+                };
+
+                const hands = new window.Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+                hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+                hands.onResults(onResults);
+
+                if (window.Camera) {
+                    const camera = new window.Camera(video, { onFrame: async () => await hands.send({image: video}), width: 320, height: 240 });
+                    camera.start().then(() => {
+                        const loader = document.getElementById('loader');
+                        if(loader) { loader.style.opacity = 0; setTimeout(() => loader.remove(), 800); }
+                    });
+                }
+            }, []);
+
+            return (
+                <>
+                    {/* Fallback to external MP3 */}
+                    <audio ref={audioRef} loop preload="auto">
+                        <source src="https://ia800504.us.archive.org/11/items/JingleBells_205/JingleBells.mp3" type="audio/mpeg" />
+                        <source src="https://upload.wikimedia.org/wikipedia/commons/e/e8/Jingle_Bells_-_Kevin_MacLeod.ogg" type="audio/ogg" />
+                    </audio>
+
+                    <div className="ui-layer">
+                        <div className="dashboard">
+                            <h1>赛博庆典</h1>
+                            <div className="status-row"><span className="key-badge">✊ 握拳</span> 聚合</div>
+                            <div className="status-row"><span className="key-badge">🖐 张开</span> 爆发</div>
+                            <div className="status-row"><span className="key-badge">👌 捏合</span> 抓取</div>
+                            
+                            <div className="status-row" style={{cursor: 'pointer', marginTop: '10px'}} onClick={toggleMusic}>
+                                <span className={`key-badge ${musicStatus === 'playing' ? 'active' : ''}`} 
+                                      style={musicStatus === 'playing' ? {background: '#00ff88', color: '#000'} : 
+                                             musicStatus === 'error' ? {background: '#ff0055', color: '#fff'} : {}}>
+                                    {musicStatus === 'playing' ? '🔊' : musicStatus === 'loading' ? '⏳' : musicStatus === 'error' ? '⚠️' : '🔇'}
+                                </span> 
+                                {musicStatus === 'playing' ? '音乐: 开' : 
+                                 musicStatus === 'loading' ? '加载中...' : 
+                                 musicStatus === 'error' ? '播放失败' : '音乐: 关'}
+                            </div>
+
+                            <label className="upload-btn">+ 添加照片<input type="file" hidden multiple accept="image/*" onChange={handleUpload} /></label>
+                        </div>
+                        <div className="cam-feed"><video ref={videoRef} autoPlay playsInline></video></div>
+                        <div id="cursor" ref={cursorRef}></div>
+                    </div>
+
+                    <Canvas 
+                        camera={{ position: [0, 8, 60], fov: 50 }}
+                        gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.0, antialias: false, powerPreference: "high-performance" }}
+                    >
+                        <color attach="background" args={['#020205']} />
+                        <fog attach="fog" args={['#020205', 40, 150]} />
+                        
+                        <ambientLight intensity={0.8} />
+                        
+                        <pointLight position={[30, 30, 30]} intensity={2} color="#ffffff" />
+                        <pointLight position={[-30, -10, 10]} intensity={2} color="#00ff88" />
+                        
+                        <CameraController />
+                        <TopStar />
+                        <Snow />
+                        <Particles />
+                        {photos.length > 0 && <Suspense fallback={null}><PhotoCloud photos={photos} /></Suspense>}
+                        <Effects />
+                        <OrbitControls enableZoom={false} enablePan={false} maxPolarAngle={Math.PI/1.5} />
+                    </Canvas>
+                </>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
